@@ -1,5 +1,15 @@
 import ExcelJS from "exceljs";
 /**
+ * A cell comment (Excel "note"). Either a plain string or a rich
+ * ExcelJS comment object (styled runs, margins, protection, editAs).
+ */
+export type CellComment = string | ExcelJS.Comment;
+/**
+ * Map of cell references to comments.
+ * Keys use the format "SheetName!CellRef" (e.g. "Sheet1!B3").
+ */
+export type CommentMap = Record<string, CellComment>;
+/**
  * A cell value with optional conditional coloring.
  */
 export interface CellEntry {
@@ -9,6 +19,12 @@ export interface CellEntry {
      * or a function that receives the value and returns a hex color.
      */
     color?: string | ((value: ExcelJS.CellValue) => string | undefined);
+    /**
+     * Optional comment (Excel "note") attached to the cell. Either a plain
+     * string or a rich ExcelJS comment object, or a function that receives the
+     * value and returns one (return undefined to skip).
+     */
+    comment?: CellComment | ((value: ExcelJS.CellValue) => CellComment | undefined);
 }
 /**
  * A cell value, either raw or wrapped in a CellEntry for conditional coloring.
@@ -101,6 +117,26 @@ export declare class SpinalExcelFiller {
      * });
      */
     setCells(cells: CellMap): void;
+    /**
+     * Attach comments (Excel "notes") to cells without touching their values.
+     *
+     * @example
+     * // Plain text comment
+     * filler.setComments({ "Sheet1!B3": "Reviewed on 2026-06-09" });
+     *
+     * @example
+     * // Rich, styled comment
+     * filler.setComments({
+     *   "Sheet1!C5": {
+     *     texts: [
+     *       { font: { bold: true, color: { argb: "FFFF0000" } }, text: "Warning: " },
+     *       { text: "value exceeds threshold" },
+     *     ],
+     *     editAs: "twoCells",
+     *   },
+     * });
+     */
+    setComments(comments: CommentMap): void;
     /**
      * Fill a range of cells from an array.
      *

@@ -5,6 +5,8 @@ export type {
     CellEntry,
     CellValueOrEntry,
     CellMap,
+    CellComment,
+    CommentMap,
     RangeDirection,
     SetRangeOptions,
     VariableValue,

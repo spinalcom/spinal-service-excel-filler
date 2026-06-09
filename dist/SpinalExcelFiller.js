@@ -38,6 +38,9 @@ function applyFill(cell, hex) {
         },
     };
 }
+function applyComment(cell, comment) {
+    cell.note = comment;
+}
 function cloneWorksheetContent(src, dst) {
     const srcCols = src.columns;
     if (srcCols && srcCols.length > 0) {
@@ -252,6 +255,38 @@ export class SpinalExcelFiller {
         }
     }
     /**
+     * Attach comments (Excel "notes") to cells without touching their values.
+     *
+     * @example
+     * // Plain text comment
+     * filler.setComments({ "Sheet1!B3": "Reviewed on 2026-06-09" });
+     *
+     * @example
+     * // Rich, styled comment
+     * filler.setComments({
+     *   "Sheet1!C5": {
+     *     texts: [
+     *       { font: { bold: true, color: { argb: "FFFF0000" } }, text: "Warning: " },
+     *       { text: "value exceeds threshold" },
+     *     ],
+     *     editAs: "twoCells",
+     *   },
+     * });
+     */
+    setComments(comments) {
+        if (!this.workbook) {
+            throw new Error("No template loaded. Call loadTemplate() first.");
+        }
+        for (const [ref, comment] of Object.entries(comments)) {
+            const { sheet, cell: cellRef } = parseCellRef(ref);
+            const ws = this.workbook.getWorksheet(sheet);
+            if (!ws) {
+                throw new Error(`Worksheet "${sheet}" not found in the template.`);
+            }
+            applyComment(ws.getCell(cellRef), comment);
+        }
+    }
+    /**
      * Fill a range of cells from an array.
      *
      * @param anchor single-cell reference like "Sheet1!B3"
@@ -318,6 +353,15 @@ export class SpinalExcelFiller {
                 applyFill(cell, color);
             else if (this.config.defaultColor)
                 applyFill(cell, this.config.defaultColor);
+            let comment;
+            if (typeof entry.comment === "function") {
+                comment = entry.comment(entry.value);
+            }
+            else if (entry.comment !== undefined) {
+                comment = entry.comment;
+            }
+            if (comment !== undefined)
+                applyComment(cell, comment);
         }
         else {
             cell.value = entry;
@@ -447,7 +491,6 @@ export class SpinalExcelFiller {
             JSZip.loadAsync(filledArrayBuffer),
             JSZip.loadAsync(toArrayBuffer(originalBuffer)),
         ]);
-        // 1. Recopier tous les fichiers drawing/chart depuis l'original
         const chartRelatedFiles = Object.keys(origZip.files).filter((name) => /^xl\/(charts|drawings)\//.test(name) ||
             /^xl\/worksheets\/_rels\//.test(name));
         for (const path of chartRelatedFiles) {
@@ -455,9 +498,6 @@ export class SpinalExcelFiller {
             if (f)
                 filledZip.file(path, await f.async("uint8array"));
         }
-        // 2. Réinjecter la balise <drawing r:id="..."/> dans chaque feuille
-        // ExcelJS génère son propre sheet XML sans cette balise, ce qui déconnecte
-        // le graphique de la feuille même si les fichiers drawing sont présents.
         const worksheetPaths = Object.keys(origZip.files).filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name));
         for (const sheetPath of worksheetPaths) {
             const origSheetFile = origZip.file(sheetPath);
@@ -476,8 +516,6 @@ export class SpinalExcelFiller {
                 filledZip.file(sheetPath, sheetXml);
             }
         }
-        // 3. Compléter [Content_Types].xml avec les types drawing/chart manquants
-        // ExcelJS reconstruit ce fichier sans déclarer les types drawing et chart.
         const filledCTFile = filledZip.file("[Content_Types].xml");
         const origCTFile = origZip.file("[Content_Types].xml");
         if (filledCTFile && origCTFile) {
