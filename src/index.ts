@@ -9,6 +9,8 @@ export type {
     CommentMap,
     RangeDirection,
     SetRangeOptions,
+    GetColumnOptions,
+    ExtractedValue,
     VariableValue,
     VariableMap,
     AddSheetOptions,

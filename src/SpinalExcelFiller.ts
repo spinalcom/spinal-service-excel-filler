@@ -61,6 +61,15 @@ export interface SetRangeOptions {
   direction?: RangeDirection;
 }
 
+export interface GetColumnOptions {
+  /** First row to read (1-based). Default 1. */
+  startRow?: number;
+  /** Last row to read (1-based, inclusive). Default: the sheet's last used row. */
+  endRow?: number;
+  /** Skip the first row in range as a header. Default false. */
+  skipHeader?: boolean;
+}
+
 /**
  * A value assigned to a template variable.
  * Arrays are filled from the variable's anchor cell (downward by default) and
@@ -172,6 +181,56 @@ function readPlainString(value: ExcelJS.CellValue): string | null {
   return null;
 }
 
+/**
+ * A value extracted from a cell when reading. Formula cells resolve to their computed
+ * result, rich text collapses to a plain string, and empty cells read as `null`.
+ */
+export type ExtractedValue = string | number | boolean | Date | null;
+
+/** Converts a column reference — a letter like "B" or a 1-based index — to a 1-based number. */
+function columnRefToNumber(column: string | number): number {
+  if (typeof column === "number") {
+    if (!Number.isInteger(column) || column < 1) {
+      throw new Error(`Invalid column index "${column}". Expected a 1-based integer.`);
+    }
+    return column;
+  }
+  const letters = String(column).trim().toUpperCase();
+  if (!/^[A-Z]+$/.test(letters)) {
+    throw new Error(
+      `Invalid column "${column}". Expected a letter (e.g. "B") or a 1-based index.`
+    );
+  }
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+
+/** Normalises an ExcelJS cell value into a plain JS value (see ExtractedValue). */
+function normalizeCellValue(value: ExcelJS.CellValue): ExtractedValue {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return value;
+  const t = typeof value;
+  if (t === "number" || t === "string" || t === "boolean") {
+    return value as ExtractedValue;
+  }
+  if (typeof value === "object") {
+    const obj = value as unknown as Record<string, unknown>;
+    // Formula / shared-formula cell → its computed result.
+    if ("result" in obj) return normalizeCellValue(obj.result as ExcelJS.CellValue);
+    // Rich text → concatenated plain string.
+    if ("richText" in obj) return readPlainString(value);
+    // Hyperlink cell → its display text.
+    if ("text" in obj) {
+      const text = (obj as { text?: unknown }).text;
+      return typeof text === "string" ? text : null;
+    }
+    // Error cell (e.g. #DIV/0!) → null.
+    if ("error" in obj) return null;
+  }
+  return null;
+}
+
 interface TemplateCell {
   sheet: string;
   cell: string;
@@ -272,6 +331,99 @@ export class SpinalExcelFiller {
     const out: Record<string, string[]> = {};
     for (const [name, refs] of this.variableIndex) {
       out[name] = Array.from(refs);
+    }
+    return out;
+  }
+
+  // ── Reading / extraction ──────────────────────────────────────────────
+  // Read data back out of the workbook (the write-side is setVariables/setCells/…).
+  // Useful to pull columns/ranges out of a data workbook — e.g. two columns turned
+  // into a timeseries for injection. Reads the same live workbook, so no re-parse.
+
+  /** Names of every worksheet in the loaded workbook, in tab order. */
+  getSheetNames(): string[] {
+    if (!this.workbook) {
+      throw new Error("No template loaded. Call loadTemplate() first.");
+    }
+    const names: string[] = [];
+    this.workbook.eachSheet((ws) => names.push(ws.name));
+    return names;
+  }
+
+  private requireWorksheet(sheet: string): ExcelJS.Worksheet {
+    if (!this.workbook) {
+      throw new Error("No template loaded. Call loadTemplate() first.");
+    }
+    const ws = this.workbook.getWorksheet(sheet);
+    if (!ws) {
+      throw new Error(`Worksheet "${sheet}" not found in the workbook.`);
+    }
+    return ws;
+  }
+
+  /**
+   * Read a single cell's value.
+   *
+   * @param ref cell reference like "Sheet1!B3"
+   */
+  getCell(ref: string): ExtractedValue {
+    const { sheet, cell } = parseCellRef(ref);
+    const ws = this.requireWorksheet(sheet);
+    return normalizeCellValue(ws.getCell(cell).value);
+  }
+
+  /**
+   * Read a column's values, top-to-bottom.
+   *
+   * @param sheet worksheet name
+   * @param column column letter ("B") or 1-based index (2)
+   * @param options.startRow   first row to read (1-based, default 1)
+   * @param options.endRow     last row to read (1-based inclusive, default: the sheet's last used row)
+   * @param options.skipHeader skip the first row in range as a header (default false)
+   *
+   * @example
+   * filler.getColumn("Sheet1", "B", { skipHeader: true });
+   */
+  getColumn(
+    sheet: string,
+    column: string | number,
+    options: GetColumnOptions = {}
+  ): ExtractedValue[] {
+    const ws = this.requireWorksheet(sheet);
+    const col = columnRefToNumber(column);
+    const startRow = Math.max(1, Math.floor(options.startRow ?? 1));
+    const firstRow = options.skipHeader ? startRow + 1 : startRow;
+    const lastRow =
+      options.endRow != null ? Math.floor(options.endRow) : ws.rowCount;
+    const out: ExtractedValue[] = [];
+    for (let r = firstRow; r <= lastRow; r++) {
+      out.push(normalizeCellValue(ws.getCell(r, col).value));
+    }
+    return out;
+  }
+
+  /**
+   * Read a rectangular range as a row-major 2D array.
+   *
+   * @param ref range reference like "Sheet1!A2:C100" (a single-cell ref returns a 1×1 array)
+   */
+  getRange(ref: string): ExtractedValue[][] {
+    const { sheet, cell } = parseCellRef(ref);
+    const ws = this.requireWorksheet(sheet);
+    const [fromA1, toA1] = cell.split(":");
+    const from = a1ToRowCol(fromA1);
+    const to = toA1 ? a1ToRowCol(toA1) : from;
+    const r0 = Math.min(from.row, to.row);
+    const r1 = Math.max(from.row, to.row);
+    const c0 = Math.min(from.col, to.col);
+    const c1 = Math.max(from.col, to.col);
+    const out: ExtractedValue[][] = [];
+    for (let r = r0; r <= r1; r++) {
+      const row: ExtractedValue[] = [];
+      for (let c = c0; c <= c1; c++) {
+        row.push(normalizeCellValue(ws.getCell(r, c).value));
+      }
+      out.push(row);
     }
     return out;
   }

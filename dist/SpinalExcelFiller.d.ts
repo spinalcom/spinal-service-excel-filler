@@ -48,6 +48,14 @@ export interface SetRangeOptions {
     /** Axis for 1D arrays. Ignored for 2D arrays. Default: "column" (fills downward). */
     direction?: RangeDirection;
 }
+export interface GetColumnOptions {
+    /** First row to read (1-based). Default 1. */
+    startRow?: number;
+    /** Last row to read (1-based, inclusive). Default: the sheet's last used row. */
+    endRow?: number;
+    /** Skip the first row in range as a header. Default false. */
+    skipHeader?: boolean;
+}
 /**
  * A value assigned to a template variable.
  * Arrays are filled from the variable's anchor cell (downward by default) and
@@ -62,6 +70,11 @@ export interface AddSheetOptions {
      */
     copyFrom?: string;
 }
+/**
+ * A value extracted from a cell when reading. Formula cells resolve to their computed
+ * result, rich text collapses to a plain string, and empty cells read as `null`.
+ */
+export type ExtractedValue = string | number | boolean | Date | null;
 export declare class SpinalExcelFiller {
     private workbook;
     private config;
@@ -87,6 +100,34 @@ export declare class SpinalExcelFiller {
      * Returns the cell references where each variable appears.
      */
     getVariableLocations(): Record<string, string[]>;
+    /** Names of every worksheet in the loaded workbook, in tab order. */
+    getSheetNames(): string[];
+    private requireWorksheet;
+    /**
+     * Read a single cell's value.
+     *
+     * @param ref cell reference like "Sheet1!B3"
+     */
+    getCell(ref: string): ExtractedValue;
+    /**
+     * Read a column's values, top-to-bottom.
+     *
+     * @param sheet worksheet name
+     * @param column column letter ("B") or 1-based index (2)
+     * @param options.startRow   first row to read (1-based, default 1)
+     * @param options.endRow     last row to read (1-based inclusive, default: the sheet's last used row)
+     * @param options.skipHeader skip the first row in range as a header (default false)
+     *
+     * @example
+     * filler.getColumn("Sheet1", "B", { skipHeader: true });
+     */
+    getColumn(sheet: string, column: string | number, options?: GetColumnOptions): ExtractedValue[];
+    /**
+     * Read a rectangular range as a row-major 2D array.
+     *
+     * @param ref range reference like "Sheet1!A2:C100" (a single-cell ref returns a 1×1 array)
+     */
+    getRange(ref: string): ExtractedValue[][];
     /**
      * Assign values to template variables by name.
      *
