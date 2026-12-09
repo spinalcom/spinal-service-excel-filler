@@ -1,3 +1,4 @@
+/// <reference types="node" preserve="true" />
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 const TOKEN_RE = /\{\{\s*([A-Za-z_][\w.]*)\s*\}\}/g;

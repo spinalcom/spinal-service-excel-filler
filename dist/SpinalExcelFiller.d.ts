@@ -1,3 +1,4 @@
+/// <reference types="node" preserve="true" />
 import ExcelJS from "exceljs";
 /**
  * A cell comment (Excel "note"). Either a plain string or a rich
