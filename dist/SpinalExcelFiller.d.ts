@@ -1,3 +1,4 @@
+/// <reference types="node" preserve="true" />
 import ExcelJS from "exceljs";
 /**
  * A cell value with optional conditional coloring.
